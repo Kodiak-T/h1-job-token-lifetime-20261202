@@ -1,0 +1,58 @@
+name: H1 job token lifetime
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Confirm the job token works on GraphQL while active
+        env:
+          H1_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +x
+          status=$(curl --silent --show-error --output live-graphql.json --write-out '%{http_code}' \
+            --request POST \
+            --header "Authorization: Bearer ${H1_TOKEN}" \
+            --header 'Content-Type: application/json' \
+            --data '{"query":"query { viewer { login } }"}' \
+            'https://api.github.com/graphql')
+          printf 'LIVE_GRAPHQL_STATUS=%s\n' "$status"
+          test "$status" = 200
+          python3 -c 'import json; assert json.load(open("live-graphql.json"))["data"]["viewer"]["login"]'
+      - name: Confirm the job token can write while the job is active
+        env:
+          H1_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +x
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --request POST \
+            --header "Authorization: Bearer ${H1_TOKEN}" \
+            --header 'Accept: application/vnd.github+json' \
+            --header 'X-GitHub-Api-Version: 2026-03-10' \
+            --data '{"content":"H1 job token live control","encoding":"utf-8"}' \
+            'https://api.github.com/repos/Kodiak-T/h1-job-token-lifetime-20261202/git/blobs')
+          printf 'LIVE_WRITE_STATUS=%s\n' "$status"
+          test "$status" = 201
+      - name: Encrypt the job token for local lifetime validation
+        env:
+          H1_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +x
+          curl --fail --silent --show-error --location \
+            --output public-cert.pem \
+            "https://raw.githubusercontent.com/Kodiak-T/h1-job-token-lifetime-20261202/${GITHUB_SHA}/.github/h1-token-public-cert.pem"
+          printf '%s' "$H1_TOKEN" | openssl cms -encrypt -aes256 -binary -outform DER -recip public-cert.pem > token.cms
+          test -s token.cms
+      - name: Store encrypted token only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h1-job-token-ciphertext
+          path: token.cms
+          retention-days: 1
+          if-no-files-found: error
