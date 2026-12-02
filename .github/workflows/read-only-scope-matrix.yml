@@ -24,10 +24,11 @@ jobs:
       - uses: actions/github-script@v8
         env:
           H1_ARTIFACT_ID: ${{ needs.source.outputs.artifact_id }}
+          H1_TOKEN: ${{ github.token }}
         with:
           script: |
             const repo = process.env.GITHUB_REPOSITORY;
-            const auth = {Authorization: `Bearer ${github.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10', 'Content-Type': 'application/json'};
+            const auth = {Authorization: `Bearer ${process.env.H1_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10', 'Content-Type': 'application/json'};
             const cases = [
               ['blob', 'POST', `/repos/${repo}/git/blobs`, {content: 'H1_TOKEN_SCOPE_SYNTHETIC_20261203', encoding: 'utf-8'}],
               ['issue', 'POST', `/repos/${repo}/issues`, {title: 'H1 token scope synthetic control', body: 'Owned test only.'}],
