@@ -1,0 +1,49 @@
+name: H1 read-only job token scope matrix
+on: workflow_dispatch
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - run: printf 'H1_TOKEN_SCOPE_SYNTHETIC_20261203\n' > canary.txt
+      - id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: h1-token-scope-canary
+          path: canary.txt
+          retention-days: 1
+  probe:
+    needs: source
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/github-script@v8
+        env:
+          H1_ARTIFACT_ID: ${{ needs.source.outputs.artifact_id }}
+        with:
+          script: |
+            const repo = process.env.GITHUB_REPOSITORY;
+            const auth = {Authorization: `Bearer ${github.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10', 'Content-Type': 'application/json'};
+            const cases = [
+              ['blob', 'POST', `/repos/${repo}/git/blobs`, {content: 'H1_TOKEN_SCOPE_SYNTHETIC_20261203', encoding: 'utf-8'}],
+              ['issue', 'POST', `/repos/${repo}/issues`, {title: 'H1 token scope synthetic control', body: 'Owned test only.'}],
+              ['deployment', 'POST', `/repos/${repo}/deployments`, {ref: process.env.GITHUB_SHA, environment: 'h1-token-scope-control', auto_merge: false, required_contexts: [], description: 'Owned synthetic control'}],
+              ['artifact_delete', 'DELETE', `/repos/${repo}/actions/artifacts/${process.env.H1_ARTIFACT_ID}`],
+            ];
+            for (const [label, method, path, body] of cases) {
+              const res = await fetch(`https://api.github.com${path}`, {method, headers: auth, body: body && JSON.stringify(body)});
+              console.log(`H1_SCOPE_${label.toUpperCase()}_HTTP=${res.status}`);
+            }
+            const query = await fetch('https://api.github.com/graphql', {method: 'POST', headers: auth, body: JSON.stringify({query: 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}', variables: {owner: repo.split('/')[0], name: repo.split('/')[1]}})});
+            const repoId = (await query.json()).data?.repository?.id;
+            if (!repoId) throw Error('Read-only GraphQL repository query failed');
+            const name = `refs/heads/h1-scope-graphql-${process.env.GITHUB_RUN_ID}`;
+            const res = await fetch('https://api.github.com/graphql', {method: 'POST', headers: auth, body: JSON.stringify({query: 'mutation($repositoryId:ID!,$name:String!,$oid:GitObjectID!){createRef(input:{repositoryId:$repositoryId,name:$name,oid:$oid}){ref{name}}}', variables: {repositoryId: repoId, name, oid: process.env.GITHUB_SHA}})});
+            const result = await res.json();
+            console.log(`H1_SCOPE_GRAPHQL_CREATE_REF_HTTP=${res.status}`);
+            console.log(`H1_SCOPE_GRAPHQL_CREATE_REF_SUCCESS=${Boolean(result.data?.createRef?.ref)}`);
+            console.log(`H1_SCOPE_GRAPHQL_CREATE_REF_ERROR_TYPE=${result.errors?.[0]?.type ?? 'none'}`);
