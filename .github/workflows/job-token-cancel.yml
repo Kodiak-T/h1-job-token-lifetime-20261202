@@ -1,0 +1,37 @@
+name: H1 job token cancellation lifetime
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Confirm token write and encrypt to local public certificate
+        env:
+          H1_TOKEN: ${{ github.token }}
+        run: |
+          set +x
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --request POST --header "Authorization: Bearer ${H1_TOKEN}" \
+            --header 'Accept: application/vnd.github+json' \
+            --data '{"content":"H1 cancellation live control","encoding":"utf-8"}' \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/blobs")
+          printf 'H1_LIVE_WRITE_STATUS=%s\n' "$status"
+          test "$status" = 201
+          curl --fail --silent --show-error --location --output public-cert.pem \
+            "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/.github/h1-token-public-cert.pem"
+          printf '%s' "$H1_TOKEN" | openssl cms -encrypt -aes256 -binary -outform DER -recip public-cert.pem > token.cms
+          test -s token.cms
+      - name: Store ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h1-cancel-token-ciphertext
+          path: token.cms
+          retention-days: 1
+          if-no-files-found: error
+      - name: Hold until cancellation
+        run: |
+          echo H1_READY_FOR_CANCEL
+          sleep 120
